@@ -43,7 +43,7 @@ const MAX_POOL = 8;       // hard limit the server will accept
 const DEFAULT_TARGET = 21;
 const DEFAULT_CAP = 21;       // pool play: one game to 21, hard cap 21, no win-by-2
 const DEFAULT_GOLD = 3;       // top N of each pool go to Gold; everyone else goes to Silver
-const APP_VERSION = '5'; // the page checks this so a stale server is reported clearly
+const APP_VERSION = '6'; // the page checks this so a stale server is reported clearly
 
 // ---------- storage (SQLite, see store.js) ----------
 let store;
@@ -182,9 +182,10 @@ function requireAdmin(req) { if (!isAdmin(req)) throw new HttpError(401, 'Wrong 
 // Pool play and bracket play have separate rules (play-to score, win by 2, optional cap).
 const poolRules = (t) => ({ target: t.target, winByTwo: !!t.winByTwo, cap: t.cap || 0 });
 const bracketRules = (t) => ({ target: t.bTarget, winByTwo: !!t.bWinByTwo, cap: t.bCap || 0 });
-// Gold's first round (the games between non-bye teams) can be shorter: default one game to 15, hard cap 15.
-const g1Target = (t) => (t.g1Target === undefined ? 11 : t.g1Target);
-const g1Cap = (t) => (t.g1Cap === undefined ? 11 : t.g1Cap);
+// Gold's first round (the games between non-bye teams) can be shorter than the rest of the playoffs.
+const DEFAULT_G1 = 15; // Gold first round (before the byes): one game to 15, hard cap 15. Changeable per tournament in the admin panel.
+const g1Target = (t) => (t.g1Target === undefined ? DEFAULT_G1 : t.g1Target);
+const g1Cap = (t) => (t.g1Cap === undefined ? DEFAULT_G1 : t.g1Cap);
 const goldFirstRules = (t) => ({ target: g1Target(t), winByTwo: !!t.bWinByTwo, cap: g1Cap(t) });
 const sCapOf = (t) => (t.sCap === undefined ? 21 : t.sCap);
 const silverRules = (t) => ({ target: t.bTarget, winByTwo: !!t.bWinByTwo, cap: sCapOf(t) });
@@ -423,9 +424,64 @@ function allTeams(t) {
   return out;
 }
 
+// ---------- raffle ----------
+// Each ticket has its own number. Numbers are handed out in order and never reused, so printed tickets stay unique.
+const MAX_TICKETS = 99;
+function raffleOf(t) { // the stored raffle (created the first time it is needed)
+  if (!t.raffle) t.raffle = { players: [], prizes: [], next: 1, onePerPlayer: false };
+  return t.raffle;
+}
+const raffleHasWinners = (r) => r.prizes.some((z) => z.winner);
+function raffleView(t) {
+  const r = t.raffle || { players: [], prizes: [], next: 1, onePerPlayer: false };
+  const byId = new Map(r.players.map((p) => [p.id, p]));
+  return {
+    id: t.id, name: t.name,
+    players: r.players.map((p) => ({ id: p.id, name: p.name, tickets: p.tickets.slice() }))
+      .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())),
+    totalTickets: r.players.reduce((n, p) => n + p.tickets.length, 0),
+    onePerPlayer: !!r.onePerPlayer,
+    drawn: raffleHasWinners(r),
+    prizes: r.prizes.map((z) => ({
+      id: z.id, name: z.name,
+      winner: z.winner ? { number: z.winner.number, name: (byId.get(z.winner.playerId) || {}).name || z.winner.name } : null,
+    })),
+  };
+}
+function addRafflePlayers(r, names) { // one starting ticket each; names already in the list are skipped
+  const have = new Set(r.players.map((p) => p.name.toLowerCase()));
+  let added = 0, skipped = 0;
+  for (const raw of names) {
+    const name = cleanName(raw);
+    if (!name || /^tbd$/i.test(name)) continue; // blanks and "TBD" placeholder teams
+    if (have.has(name.toLowerCase())) { skipped++; continue; }
+    have.add(name.toLowerCase());
+    r.players.push({ id: hex(3), name, tickets: [r.next++] });
+    added++;
+  }
+  return { added, skipped };
+}
+// "Myah/Tori", "Sara & Jenn", "Al and Bo" -> two players each
+const splitTeamName = (n) => String(n).split(/\s*[\/&+]\s*|\s+and\s+/i);
+// Pick a random unclaimed ticket for one prize, using the system's secure random source.
+function drawPrize(r, prize) {
+  const others = r.prizes.filter((z) => z !== prize && z.winner);
+  const taken = new Set(others.map((z) => z.winner.number));
+  if (prize.winner) taken.add(prize.winner.number); // a redraw never lands on the same ticket again
+  const wonBy = new Set(others.map((z) => z.winner.playerId));
+  const pool = [];
+  for (const p of r.players) {
+    if (r.onePerPlayer && wonBy.has(p.id)) continue;
+    for (const number of p.tickets) if (!taken.has(number)) pool.push({ number, playerId: p.id, name: p.name });
+  }
+  if (!pool.length) return false;
+  prize.winner = pool[crypto.randomInt(pool.length)];
+  return true;
+}
+
 function publicView(t) {
   return {
-    id: t.id, name: t.name, hasPin: !!t.refPin, bracketReady: !!t.bracket,
+    id: t.id, name: t.name, hasPin: !!t.refPin, bracketReady: !!t.bracket, hasRaffle: !!(t.raffle && (t.raffle.players.length || t.raffle.prizes.length)),
     info: { date: t.date || '', location: t.location || '', notes: t.notes || '', startTime: t.startTime || DEFAULT_START, gameMinutes: gameMin(t) },
     rules: { poolText: rulesText(poolRules(t)), bracketText: rulesText(bracketRules(t)), silverText: rulesText(silverRules(t)), goldFirstText: g1Target(t) > 0 ? rulesText(goldFirstRules(t)) : '' },
     progress: { played: t.matches.filter((m) => m.final).length, total: t.matches.length }, goldCount: t.goldCount,
@@ -644,8 +700,13 @@ for (const t of db.tournaments) {
     t.matches.forEach((m) => { m.final = isFinal(poolRules(t), m); });
   }
   t.pools.forEach((p) => { if (!p.manualOrder && FIXED_ORDERS[t.teams.filter((x) => x.pool === p.id).length]) syncPool(t, p); });
-  if (t.brFmt !== 2) { // playoffs: one game to 21, hard cap 21 (Gold first round: one game to 11, hard cap 11); admin can still change it
-    t.bTarget = 21; t.bWinByTwo = false; t.bCap = 21; t.sCap = 21; t.g1Target = 11; t.g1Cap = 11; t.brFmt = 2;
+  if (t.brFmt !== 2) { // playoffs: one game to 21, hard cap 21 (Gold first round: see DEFAULT_G1); admin can still change it
+    t.bTarget = 21; t.bWinByTwo = false; t.bCap = 21; t.sCap = 21; t.g1Target = DEFAULT_G1; t.g1Cap = DEFAULT_G1; t.g1Fmt = 1; t.brFmt = 2;
+    if (t.bracket) { t.bracket.matches.forEach((m) => { if (!m.bye) m.final = isFinal(rulesFor(t, m), m); }); propagate(t); }
+  }
+  if (t.g1Fmt !== 1) { // Gold first round moved from 11 to 15; tournaments still on the old 11/11 default follow it, once (custom values are left alone)
+    if (g1Target(t) === 11 && g1Cap(t) === 11) { t.g1Target = DEFAULT_G1; t.g1Cap = DEFAULT_G1; }
+    t.g1Fmt = 1;
     if (t.bracket) { t.bracket.matches.forEach((m) => { if (!m.bye) m.final = isFinal(rulesFor(t, m), m); }); propagate(t); }
   }
   maybeAutoBracket(t);
@@ -665,6 +726,9 @@ async function api(req, res, pathname) {
   }
   if (method === 'GET' && parts[0] === 't' && parts.length === 2) {
     return send(res, 200, publicView(findTournament(parts[1])));
+  }
+  if (method === 'GET' && parts[0] === 't' && parts.length === 3 && parts[2] === 'raffle') {
+    return send(res, 200, raffleView(findTournament(parts[1])));
   }
   if (method === 'GET' && parts[0] === 'b' && parts.length === 2) {
     const t = findTournament(parts[1]);
@@ -718,7 +782,7 @@ async function api(req, res, pathname) {
         const t = {
           id: slug(name) + '-' + hex(2), name, createdAt: new Date().toISOString(),
           target: parseTarget(body.target, DEFAULT_TARGET), winByTwo: body.winByTwo === true, cap: DEFAULT_CAP,
-          bTarget: DEFAULT_TARGET, bWinByTwo: false, bCap: 21, sCap: 21, g1Target: 11, g1Cap: 11, goldCount: DEFAULT_GOLD, brFmt: 2,
+          bTarget: DEFAULT_TARGET, bWinByTwo: false, bCap: 21, sCap: 21, g1Target: DEFAULT_G1, g1Cap: DEFAULT_G1, g1Fmt: 1, goldCount: DEFAULT_GOLD, brFmt: 2,
           refPin: String(body.refPin || '').trim().slice(0, 20),
           pools: [], teams: [], matches: [], bracket: null, poolFmt: 2,
         };
@@ -789,6 +853,104 @@ async function api(req, res, pathname) {
         t.bracket = null;
         t.pools.forEach((p) => syncPool(t, p));
         return reply();
+      }
+
+      if (sub === 'raffle') {
+        const r = raffleOf(t);
+        const tail = rest.slice(3);
+        const out = () => send(res, 200, raffleView(t));
+        const locked = () => { if (raffleHasWinners(r)) throw new HttpError(409, 'Winners have been drawn, so tickets are frozen. Use "Clear draw" first if you need to change them.'); };
+        const names = (v) => (Array.isArray(v) ? v : String(v || '').split('\n'));
+
+        if (!tail.length) {
+          if (method === 'GET') return out();
+          if (method === 'PATCH') {
+            const body = await readBody(req);
+            if (body.onePerPlayer !== undefined) r.onePerPlayer = !!body.onePerPlayer;
+            return out();
+          }
+        }
+
+        if (tail[0] === 'players') {
+          if (method === 'POST' && !tail[1]) {
+            const body = await readBody(req);
+            locked();
+            const { added, skipped } = addRafflePlayers(r, names(body.names));
+            if (!added) throw new HttpError(400, 'No new names to add (blank, or already on the list).');
+            return send(res, 200, { ...raffleView(t), added, skipped });
+          }
+          if (method === 'POST' && tail[1] === 'from-teams') {
+            locked();
+            const { added, skipped } = addRafflePlayers(r, t.teams.flatMap((x) => splitTeamName(x.name)));
+            if (!added) throw new HttpError(400, 'Everyone from the teams is already on the list.');
+            return send(res, 200, { ...raffleView(t), added, skipped });
+          }
+          const pl = tail[1] ? r.players.find((x) => x.id === tail[1]) : null;
+          if (!pl) throw new HttpError(404, 'Player not found');
+          if (method === 'PATCH') {
+            const body = await readBody(req);
+            if (body.name !== undefined) {
+              const n = cleanName(body.name);
+              if (n && !r.players.some((x) => x !== pl && x.name.toLowerCase() === n.toLowerCase())) pl.name = n;
+            }
+            if (body.delta !== undefined) {
+              locked();
+              if (body.delta === 1) {
+                if (pl.tickets.length >= MAX_TICKETS) throw new HttpError(400, `${MAX_TICKETS} tickets is the most one player can hold.`);
+                pl.tickets.push(r.next++);
+              } else if (body.delta === -1) {
+                if (!pl.tickets.length) throw new HttpError(409, `${pl.name} has no tickets to remove.`);
+                pl.tickets.pop();
+              } else throw new HttpError(400, 'Bad change');
+            }
+            return out();
+          }
+          if (method === 'DELETE') {
+            locked();
+            r.players = r.players.filter((x) => x !== pl);
+            return out();
+          }
+        }
+
+        if (tail[0] === 'prizes') {
+          if (method === 'POST' && !tail[1]) {
+            const body = await readBody(req);
+            const list = names(body.names).map(cleanName).filter(Boolean);
+            if (!list.length) throw new HttpError(400, 'Type at least one prize.');
+            if (r.prizes.length + list.length > 200) throw new HttpError(400, 'That is too many prizes.');
+            list.forEach((name) => r.prizes.push({ id: hex(3), name, winner: null }));
+            return out();
+          }
+          const pz = tail[1] ? r.prizes.find((x) => x.id === tail[1]) : null;
+          if (!pz) throw new HttpError(404, 'Prize not found');
+          if (method === 'PATCH') {
+            const body = await readBody(req);
+            if (body.name !== undefined) { const n = cleanName(body.name); if (n) pz.name = n; }
+            return out();
+          }
+          if (method === 'DELETE') { r.prizes = r.prizes.filter((x) => x !== pz); return out(); }
+        }
+
+        if (tail[0] === 'draw' && method === 'POST') {
+          const body = await readBody(req);
+          if (!r.players.some((p) => p.tickets.length)) throw new HttpError(409, 'Nobody has a ticket yet.');
+          if (body.prizeId) { // draw (or redraw) one prize
+            const pz = r.prizes.find((x) => x.id === body.prizeId);
+            if (!pz) throw new HttpError(404, 'Prize not found');
+            if (!drawPrize(r, pz)) throw new HttpError(409, 'There are no unclaimed tickets left to draw from.');
+          } else { // draw every prize that has no winner yet, in list order
+            const open = r.prizes.filter((z) => !z.winner);
+            if (!open.length) throw new HttpError(409, r.prizes.length ? 'Every prize already has a winner.' : 'Add some prizes first.');
+            let drew = 0;
+            for (const pz of open) if (drawPrize(r, pz)) drew++;
+            if (!drew) throw new HttpError(409, 'There are no unclaimed tickets left to draw from.');
+          }
+          return out();
+        }
+        if (tail[0] === 'clear-draw' && method === 'POST') {
+          r.prizes.forEach((z) => { z.winner = null; });
+          return out();
+        }
       }
 
       if (sub === 'bracket') {

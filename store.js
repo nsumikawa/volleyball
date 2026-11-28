@@ -33,16 +33,26 @@ class Store {
     this.file = file;
     this.d = openDatabase(file);
     this.d.exec('PRAGMA busy_timeout = 15000'); // wait up to 15 s for another writer instead of failing
-    this.d.exec('PRAGMA journal_mode = WAL');
-    this.d.exec('PRAGMA synchronous = NORMAL');  // safe in WAL mode; a power cut can only lose the last instant, never corrupt
-    this.d.exec(`
-      CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS tournaments (
-        id TEXT PRIMARY KEY,
-        pos INTEGER NOT NULL,
-        doc TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );`);
+    // Switching a brand-new file to WAL and creating tables needs a moment of exclusive access. If another copy of the
+    // server is doing the same thing right now, SQLite can answer "database is locked" at once, so just try again.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        this.d.exec('PRAGMA journal_mode = WAL');
+        this.d.exec('PRAGMA synchronous = NORMAL');  // safe in WAL mode; a power cut can only lose the last instant, never corrupt
+        this.d.exec(`
+          CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS tournaments (
+            id TEXT PRIMARY KEY,
+            pos INTEGER NOT NULL,
+            doc TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );`);
+        break;
+      } catch (e) {
+        if (attempt >= 40 || !/locked|busy/i.test(String(e && e.message))) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 + Math.floor(Math.random() * 150));
+      }
+    }
     this.inTx = false;
     this.saved = new Map();   // id -> "pos:json" as last read from / written to the database
     this.savedConfig = null;

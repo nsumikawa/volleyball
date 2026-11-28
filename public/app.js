@@ -28,7 +28,7 @@ async function api(path, opts = {}) {
   const pw = sessionStorage.getItem('adminpw');
   if (pw) headers['x-admin-password'] = pw;
   const r = await fetch(path, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
-  if (r.headers.get('x-app-version') !== '5') {
+  if (r.headers.get('x-app-version') !== '6') {
     const e = new Error('The server is still running an older version. Stop it (Ctrl+C in Terminal), then run  node server.js  again and refresh.');
     e.status = 0; throw e;
   }
@@ -81,6 +81,7 @@ function route() {
   if ((m = p.match(/^\/g\/([^/]+)$/))) return pageGame(m[1]);
   if ((m = p.match(/^\/b\/([^/]+)$/))) { history.replaceState({}, '', `/t/${m[1]}/playoffs${location.search}`); return pageTournament(m[1], 'playoffs'); }
   if (p === '/admin') return pageAdminHome();
+  if ((m = p.match(/^\/admin\/t\/([^/]+)\/raffle$/))) return pageAdminRaffle(m[1]);
   if ((m = p.match(/^\/admin\/t\/([^/]+)$/))) return pageAdminTournament(m[1]);
   app.innerHTML = shell('<div class="empty">Page not found.</div>');
 }
@@ -102,7 +103,7 @@ async function pageHome() {
 }
 
 // ---------------- public tournament pages (Information / Teams / Pools / Games / Playoffs) ----------------
-const TABS = [['info', 'Information'], ['teams', 'Teams'], ['pools', 'Pools'], ['games', 'Games'], ['playoffs', 'Playoffs']];
+const TABS = [['info', 'Information'], ['teams', 'Teams'], ['pools', 'Pools'], ['games', 'Games'], ['playoffs', 'Playoffs'], ['raffle', 'Raffle']];
 const ord = (n) => { const v = n % 100; return n + (['th', 'st', 'nd', 'rd'][(v - 20) % 10] || ['th', 'st', 'nd', 'rd'][v] || 'th'); };
 const longDate = (d) => { if (!d) return ''; const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }); };
 const clock12 = (hhmm) => { const [h, m] = String(hhmm).split(':').map(Number); return `${h % 12 || 12}:${String(m || 0).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`; };
@@ -111,7 +112,7 @@ const nl2br = (s) => esc(s).replace(/\n/g, '<br>');
 
 async function pageTournament(id, tab) {
   if (!TABS.some((t) => t[0] === tab)) tab = '';
-  let last = '', data = null, bdata = null, jump = true;
+  let last = '', data = null, bdata = null, rdata = null, rfilter = '', jump = true;
   const q = new URLSearchParams(location.search);
   let selPool = q.get('pool') || sessionStorage.getItem('pool:' + id) || '';
   let selBr = q.get('bracket') || '';
@@ -250,14 +251,38 @@ async function pageTournament(id, tab) {
     if (sc && col) sc.scrollTo({ left: Math.max(0, col.offsetLeft * zoom - 10), behavior: smooth ? 'smooth' : 'auto' });
   }
 
+  // ----- raffle -----
+  const rWins = () => new Set(rdata.prizes.filter((z) => z.winner).map((z) => z.winner.number));
+  function rlistHtml() {
+    const f = rfilter.trim().toLowerCase().replace(/^#/, ''), won = rWins();
+    const rows = rdata.players.filter((p) => !f || p.name.toLowerCase().includes(f) || p.tickets.some((n) => String(n) === f));
+    if (!rows.length) return '<div class="empty" style="padding:12px">No one matches.</div>';
+    return rows.map((p) => `<div class="rrow"><div class="rname">${esc(p.name)}</div>
+      <div class="tkts">${p.tickets.length ? p.tickets.map((n) => `<span class="tkt${won.has(n) ? ' won' : ''}">${n}</span>`).join('') : '<span class="muted">no tickets</span>'}</div></div>`).join('');
+  }
+  function raffleHtml() {
+    if (!rdata) return '<div class="empty">Loading…</div>';
+    const prizes = rdata.prizes.length
+      ? `<div class="card prizes">${rdata.prizes.map((z) => `<div class="prize"><div class="pname">${esc(z.name)}</div>${z.winner
+          ? `<div class="pwin"><span class="tno">#${z.winner.number}</span> ${esc(z.winner.name)}</div>`
+          : '<div class="pwin muted">Not drawn yet</div>'}</div>`).join('')}</div>`
+      : '<div class="card empty">Prizes will be posted here.</div>';
+    return `<section class="panel"><h2>Prizes</h2>${prizes}</section>
+      <section class="panel"><h2>Tickets</h2>
+        <p class="hint" style="margin:-4px 0 10px">${plural(rdata.players.length, 'player')} · ${plural(rdata.totalTickets, 'ticket')}. Each number below is a raffle ticket${rdata.drawn ? '; winning tickets are highlighted' : ''}.</p>
+        <input type="text" id="rfilter" class="rfilter" placeholder="Find your name or number" value="${esc(rfilter)}" autocomplete="off">
+        <div class="card" id="rlist">${rlistHtml()}</div>
+      </section>`;
+  }
+
   // ----- page -----
   function draw() {
     const sc0 = $('.bscroll'), keep = sc0 ? sc0.scrollLeft : 0;
     const i = data.info;
-    const body = { info: infoHtml, teams: teamsHtml, pools: poolsHtml, games: gamesHtml, playoffs: playoffsHtml }[tab]();
+    const body = { info: infoHtml, teams: teamsHtml, pools: poolsHtml, games: gamesHtml, playoffs: playoffsHtml, raffle: raffleHtml }[tab]();
     app.innerHTML = shell(`
       <div class="hero">${/^dig\s+pink\b/i.test(data.name) ? '' : RIBBON}<h1>${titleHtml(data.name)}</h1>${i.date ? `<div class="hdate">${esc(longDate(i.date))}</div>` : ''}${i.location ? `<div class="hloc">${esc(i.location)}</div>` : ''}</div>
-      <nav class="ttabs" aria-label="Tournament sections">${TABS.map(([k, label]) => `<a class="ttab ${k === tab ? 'on' : ''}" href="${base}/${k}" data-link>${label}</a>`).join('')}</nav>
+      <nav class="ttabs" aria-label="Tournament sections">${TABS.filter(([k]) => k !== 'raffle' || data.hasRaffle || tab === 'raffle').map(([k, label]) => `<a class="ttab ${k === tab ? 'on' : ''}" href="${base}/${k}" data-link>${label}</a>`).join('')}</nav>
       <div class="tbody tab-${tab}">${body}</div>`, '<a href="/" data-link>All tournaments</a>');
     if (tab === 'playoffs') { applyZoom(); if (jump) { scrollToRound(false); jump = false; } else { const sc = $('.bscroll'); if (sc) sc.scrollLeft = keep; } }
   }
@@ -266,7 +291,8 @@ async function pageTournament(id, tab) {
     try {
       data = await api('/api/t/' + encodeURIComponent(id));
       if (tab === 'playoffs') bdata = await api('/api/b/' + encodeURIComponent(id));
-      const sig = JSON.stringify([data, bdata]);
+      if (tab === 'raffle') rdata = await api('/api/t/' + encodeURIComponent(id) + '/raffle');
+      const sig = JSON.stringify([data, bdata, rdata]);
       if (sig === last) return;
       last = sig; draw();
     } catch (e) { if (first) app.innerHTML = shell(`<div class="card empty">${esc(e.message)}</div>`, '<a href="/" data-link>All tournaments</a>'); }
@@ -291,6 +317,10 @@ async function pageTournament(id, tab) {
       zoom = d === 0 ? Math.max(0.35, Math.min(1, (sc.clientWidth - 4) / inner.scrollWidth)) : Math.max(0.35, Math.min(1.6, +(zoom + d * 0.2).toFixed(2)));
       applyZoom(); if (d === 0) sc.scrollLeft = 0; else scrollToRound(false);
     }
+  }, { signal: routeAbort.signal });
+  app.addEventListener('input', (e) => {
+    if (e.target.id !== 'rfilter' || !rdata) return;
+    rfilter = e.target.value; const box = $('#rlist'); if (box) box.innerHTML = rlistHtml();
   }, { signal: routeAbort.signal });
   app.addEventListener('toggle', (e) => {
     const d = e.target;
@@ -444,7 +474,7 @@ function pageAdminHome() {
           <div class="field"><label for="target">Play to</label><input type="number" id="target" value="21" min="1" max="99"></div>
           <div class="field"><label for="pin">Referee PIN (optional)</label><input type="text" id="pin" maxlength="20" placeholder="e.g. 4821" autocomplete="off"></div>
         </div>
-        <div class="hint" style="margin:0 0 14px">Pool play is one game to the score above with a hard cap at the same score (no win-by-2), so 21–20 is a final. Pools are ranked by record, then point differential, then head-to-head. Playoffs: top 3 of each pool play in a Gold bracket, the rest in Silver — single elimination, one game to 21 with a hard cap at 21 (the Gold first round is one game to 11). You can change any of this after creating the tournament.</div>
+        <div class="hint" style="margin:0 0 14px">Pool play is one game to the score above with a hard cap at the same score (no win-by-2), so 21–20 is a final. Pools are ranked by record, then point differential, then head-to-head. Playoffs: top 3 of each pool play in a Gold bracket, the rest in Silver — single elimination, one game to 21 with a hard cap at 21 (the Gold first round is one game to 15, hard cap 15). You can change any of this after creating the tournament, including the Gold first round.</div>
         <button class="btn primary" type="submit">Create tournament</button>
         <div class="err" id="err"></div>
       </form>
@@ -597,6 +627,7 @@ function pageAdminTournament(id) {
         <div class="actions">
           <button class="btn small" data-a="copyboard">Copy scoreboard link</button>
           <button class="btn small" data-a="copybracket">Copy bracket link</button>
+          <a class="btn small" href="/admin/t/${esc(t.id)}/raffle" data-link>Raffle</a>
           <button class="btn small" data-a="rename">Rename tournament</button>
           <button class="btn small" data-a="reset">Reset all scores</button>
           <button class="btn small danger" data-a="deltourn">Delete tournament</button>
@@ -647,7 +678,7 @@ function pageAdminTournament(id) {
             <div><label for="g1t">Play to (0 = same as other games)</label><input type="number" id="g1t" min="0" max="99" value="${t.settings.g1Target}"></div>
             <div><label for="g1c">Cap (0 = none)</label><input type="number" id="g1c" min="0" max="199" value="${t.settings.g1Cap}"></div>
           </div>
-          <div class="hint" style="margin:-6px 0 14px">Applies to the Gold games played before the byes: first to ${t.settings.g1Target || '…'}${t.settings.g1Cap ? ', hard cap ' + t.settings.g1Cap : ''}. Cap equal to the target means the first team to reach it wins, even 15–14.</div>
+          <div class="hint" style="margin:10px 0 14px">Applies to the Gold games played before the byes: first to ${t.settings.g1Target || '…'}${t.settings.g1Cap ? ', hard cap ' + t.settings.g1Cap : ''}. Cap equal to the target means the first team to reach it wins, even 15–14.</div>
           <div class="hint" style="margin:-6px 0 14px">The top ${t.settings.goldCount} of each pool go to Gold; everyone else goes to Silver.</div>
           <div class="round-title">Referees</div>
           <div class="row">
@@ -769,6 +800,95 @@ function pageAdminTournament(id) {
     }, sig);
 
     draw();
+  });
+}
+
+// ---------------- admin: raffle ----------------
+function pageAdminRaffle(id) {
+  adminGuard(async () => {
+    const base = '/api/admin/t/' + encodeURIComponent(id) + '/raffle';
+    let r = await api(base);
+    const act = async (path, method, body) => {
+      try { r = await api(base + path, { method, body }); draw(); return r; }
+      catch (e) { toast(e.message); return null; }
+    };
+    const chips = (p, won) => p.tickets.length ? p.tickets.map((n) => `<span class="tkt${won.has(n) ? ' won' : ''}">${n}</span>`).join('') : '<span class="muted">no tickets</span>';
+
+    function draw() {
+      const y = window.scrollY, won = new Set(r.prizes.filter((z) => z.winner).map((z) => z.winner.number));
+      const open = r.prizes.filter((z) => !z.winner).length;
+      app.innerHTML = shell(`
+        <h1>Raffle</h1>
+        <p class="sub">${esc(r.name)} · <a href="/t/${esc(id)}/raffle" data-link>Public raffle page</a> · <a href="/admin/t/${esc(id)}" data-link>Back to tournament admin</a></p>
+        <div class="actions"><span class="pill">${plural(r.players.length, 'player')}</span><span class="pill">${plural(r.totalTickets, 'ticket')}</span>${r.drawn ? '<span class="pill full">Winners drawn — tickets are frozen</span>' : ''}</div>
+
+        <h2>Players &amp; tickets</h2>
+        <p class="hint" style="margin:-4px 0 12px">Everyone starts with one ticket. Tap + to give someone another; each ticket gets its own number, and numbers are never reused.</p>
+        <div class="actions"><button class="btn small" data-a="fromteams" ${r.drawn ? 'disabled' : ''}>Add everyone from the teams</button></div>
+        <form class="card" id="addp">
+          <div class="field"><label for="pnames">Add players by hand (one name per line)</label><textarea id="pnames" rows="2" placeholder="Alex&#10;Sam" ${r.drawn ? 'disabled' : ''}></textarea></div>
+          <button class="btn small" type="submit" ${r.drawn ? 'disabled' : ''}>Add players</button>
+        </form>
+        <div class="card" id="plist">${r.players.length ? r.players.map((p) => `
+          <div class="rrow admin" data-pid="${esc(p.id)}">
+            <div class="rname">${esc(p.name)}</div>
+            <div class="qty">
+              <button class="btn qbtn" data-a="minus" aria-label="Take a ticket away from ${esc(p.name)}" ${r.drawn || !p.tickets.length ? 'disabled' : ''}>−</button>
+              <span class="qn" aria-label="${plural(p.tickets.length, 'ticket')}">${p.tickets.length}</span>
+              <button class="btn qbtn" data-a="plus" aria-label="Give ${esc(p.name)} another ticket" ${r.drawn ? 'disabled' : ''}>+</button>
+            </div>
+            <div class="tkts">${chips(p, won)}</div>
+            <div class="rtools"><button class="btn small" data-a="renameplayer" title="Rename">✎</button><button class="btn small danger" data-a="delplayer" title="Remove player" ${r.drawn ? 'disabled' : ''}>✕</button></div>
+          </div>`).join('') : '<div class="empty" style="padding:12px">No players yet — add everyone from the teams, or type names above.</div>'}</div>
+
+        <h2>Prizes &amp; drawing</h2>
+        <form class="card" id="addz">
+          <div class="field"><label for="znames">Add prizes (one per line)</label><textarea id="znames" rows="2" placeholder="Beach towel&#10;$50 gift card"></textarea></div>
+          <button class="btn small" type="submit">Add prizes</button>
+        </form>
+        <div class="card" id="zlist">${r.prizes.length ? r.prizes.map((z) => `
+          <div class="prize admin" data-zid="${esc(z.id)}">
+            <div class="pname">${esc(z.name)}</div>
+            <div class="pwin">${z.winner ? `<span class="tno">#${z.winner.number}</span> ${esc(z.winner.name)}` : '<span class="muted">Not drawn yet</span>'}</div>
+            <div class="rtools"><button class="btn small" data-a="drawone">${z.winner ? 'Redraw' : 'Draw'}</button><button class="btn small" data-a="renameprize" title="Rename">✎</button><button class="btn small danger" data-a="delprize" title="Remove prize">✕</button></div>
+          </div>`).join('') : '<div class="empty" style="padding:12px">No prizes yet.</div>'}</div>
+        <label class="check"><input type="checkbox" id="opp" ${r.onePerPlayer ? 'checked' : ''}> One prize per player (skip anyone who has already won)</label>
+        <div class="actions">
+          <button class="btn primary" data-a="drawall" ${open ? '' : 'disabled'}>Draw ${open === 1 ? 'the last prize' : open ? `all ${open} remaining prizes` : 'winners'}</button>
+          <button class="btn small" data-a="clear" ${r.drawn ? '' : 'disabled'}>Clear draw</button>
+        </div>
+        <p class="hint">A winner is picked at random from every ticket that hasn't already won, so more tickets means better odds. Once anyone has won, tickets are frozen so the draw can't be changed afterwards; "Redraw" picks a new winner for that prize and never repeats the same ticket.</p>`,
+        '<a href="/admin" data-link>Organizer</a>');
+      window.scrollTo(0, y);
+    }
+    draw();
+
+    app.addEventListener('click', async (e) => {
+      const b = e.target.closest('button[data-a]');
+      if (!b) return;
+      const a = b.dataset.a, prow = b.closest('[data-pid]'), zrow = b.closest('[data-zid]');
+      const pl = prow && r.players.find((x) => x.id === prow.dataset.pid), pz = zrow && r.prizes.find((x) => x.id === zrow.dataset.zid);
+      if (a === 'plus' && pl) return act('/players/' + pl.id, 'PATCH', { delta: 1 });
+      if (a === 'minus' && pl) return act('/players/' + pl.id, 'PATCH', { delta: -1 });
+      if (a === 'renameplayer' && pl) { const n = prompt('Rename player', pl.name); if (n && n.trim()) act('/players/' + pl.id, 'PATCH', { name: n }); return; }
+      if (a === 'delplayer' && pl) { if (confirm(`Remove ${pl.name} and ${plural(pl.tickets.length, 'ticket')}?`)) act('/players/' + pl.id, 'DELETE'); return; }
+      if (a === 'renameprize' && pz) { const n = prompt('Rename prize', pz.name); if (n && n.trim()) act('/prizes/' + pz.id, 'PATCH', { name: n }); return; }
+      if (a === 'delprize' && pz) { if (confirm(`Remove the prize "${pz.name}"?`)) act('/prizes/' + pz.id, 'DELETE'); return; }
+      if (a === 'drawone' && pz) { if (pz.winner && !confirm(`Draw a new winner for "${pz.name}"? Ticket #${pz.winner.number} (${pz.winner.name}) will not be picked again.`)) return; return act('/draw', 'POST', { prizeId: pz.id }); }
+      if (a === 'drawall') { const n = r.prizes.filter((z) => !z.winner).length; if (confirm(`Draw winners for ${plural(n, 'prize')} now?`)) act('/draw', 'POST', {}); return; }
+      if (a === 'clear') { if (confirm('Clear every winner? Tickets become editable again.')) act('/clear-draw', 'POST'); return; }
+      if (a === 'fromteams') { const res = await act('/players/from-teams', 'POST'); if (res) toast(`Added ${plural(res.added, 'player')}${res.skipped ? ` (${res.skipped} repeated name${res.skipped === 1 ? '' : 's'} skipped)` : ''}`); }
+    }, { signal: routeAbort.signal });
+
+    app.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (e.target.id === 'addp') { const res = await act('/players', 'POST', { names: $('#pnames').value }); if (res && res.skipped) toast(`${res.skipped} repeated name${res.skipped === 1 ? '' : 's'} skipped`); }
+      else if (e.target.id === 'addz') act('/prizes', 'POST', { names: $('#znames').value });
+    }, { signal: routeAbort.signal });
+
+    app.addEventListener('change', (e) => {
+      if (e.target.id === 'opp') act('', 'PATCH', { onePerPlayer: e.target.checked });
+    }, { signal: routeAbort.signal });
   });
 }
 

@@ -27,7 +27,7 @@ It prints your local address, your network address, and the admin password.
 
 **Rules**
 - Pool play: one game to 21, **hard cap 21**, no win-by-2 (21–20 is final). Pool order: wins, then point differential, then head-to-head among the tied teams, then total points scored, then the admin's team rank (drag teams, or use ▲▼, on the admin page).
-- Playoffs: one game to 21, **hard cap 21**, no win-by-2; the Gold first round is one game to 11, hard cap 11. All of these can be changed per tournament under "Rules".
+- Playoffs: one game to 21, **hard cap 21**, no win-by-2; the Gold first round is one game to 15, hard cap 15. All of these can be changed per tournament under "Rules".
 
 **Playoff brackets** (`/b/<tournament>`)
 - The top 3 teams of every pool go to a **Gold** bracket; everyone else (4th and 5th) goes to **Silver**.
@@ -95,6 +95,16 @@ untouched as a backup. After that `data.json` is no longer used. Older data from
 It never overwrites an existing database unless you pass `--force`. Point the server at a different file with
 `DB_FILE=/path/to/my.sqlite node server.js`.
 
+
+## Raffle
+
+Open a tournament in the organizer and tap **Raffle** (or go to `/admin/t/<id>/raffle`).
+
+- **Players:** "Add everyone from the teams" splits team names like `Myah/Tori` into two players (skipping `TBD`), or type names by hand. Everyone starts with one ticket.
+- **Tickets:** tap **+** to give a player another ticket and **−** to take one away. Every ticket has its own number, handed out in order and never reused.
+- **Prizes:** add one per line. **Draw all** gives every unclaimed prize a random winning ticket (system secure random, so more tickets means better odds); **Draw/Redraw** does one prize. "One prize per player" skips anyone who has already won.
+- Once anyone has won, tickets are frozen so the draw can't be altered; **Clear draw** unlocks them.
+- **Public page:** a **Raffle** tab appears on the tournament page (`/t/<id>/raffle`) showing each prize with the winning number and name, plus everyone's ticket numbers with a search box.
 
 ## Letting people join
 

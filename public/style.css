@@ -444,3 +444,35 @@ a.btn, a.brand, a.ttab, a.tcard, a.mnum:hover { text-decoration: none; }
 .trow .btn { min-width: 38px; padding-left: 0; padding-right: 0; }
 .trow .drag { min-width: 30px; }
 .trow select { flex: 1 1 70px; min-width: 70px; max-width: none; padding-left: 8px; padding-right: 22px; }
+
+/* ---------- raffle ---------- */
+.rfilter { width: 100%; margin-bottom: 10px; }
+.rrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 2px; border-bottom: 1px solid var(--bg2); }
+.rrow:last-child { border-bottom: 0; }
+.rrow .rname { font-weight: 700; flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+.rrow .tkts { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 5px; }
+.tkt { display: inline-block; min-width: 34px; text-align: center; padding: 3px 8px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line); color: var(--accent); font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; }
+.tkt.won { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.rrow.admin .tkts { order: 5; }
+.qty { display: inline-flex; align-items: center; gap: 8px; }
+.qbtn { min-width: 48px; min-height: 48px; padding: 0; font-size: 26px; line-height: 1; border-radius: 12px; }
+.qn { min-width: 30px; text-align: center; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.rtools { display: inline-flex; gap: 6px; }
+.prizes { padding: 4px 14px; }
+.prize { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--bg2); }
+.prize:last-child { border-bottom: 0; }
+.prize .pname { flex: 1 1 160px; font-weight: 700; overflow-wrap: anywhere; }
+.prize .pwin { flex: 1 1 160px; font-size: 18px; }
+.tno { display: inline-block; background: var(--accent); color: var(--accent-ink); border-radius: 8px; padding: 1px 9px; font-weight: 800; font-variant-numeric: tabular-nums; margin-right: 4px; }
+.prize.admin { padding: 10px 0; }
+.prize.admin .pwin { font-size: 16px; }
+label.check { display: flex; align-items: center; gap: 10px; margin: 14px 0 6px; font-size: 15px; }
+label.check input { width: 22px; height: 22px; accent-color: var(--accent); }
+#pnames, #znames { min-height: 64px; }
+
+/* admin raffle rows: name + tools on top, ticket numbers and the +/- stepper below */
+.rrow.admin { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "name tools" "tkts qty"; align-items: center; gap: 8px 10px; }
+.rrow.admin .rname { grid-area: name; flex: none; }
+.rrow.admin .rtools { grid-area: tools; }
+.rrow.admin .qty { grid-area: qty; justify-self: end; }
+.rrow.admin .tkts { grid-area: tkts; order: 0; }
