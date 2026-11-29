@@ -262,6 +262,7 @@ async function pageTournament(id, tab) {
   }
   function raffleHtml() {
     if (!rdata) return '<div class="empty">Loading…</div>';
+    if (!rdata.players.length && !rdata.prizes.length) return '<div class="card empty">The raffle hasn\'t been set up yet. Check back soon.</div>';
     const prizes = rdata.prizes.length
       ? `<div class="card prizes">${rdata.prizes.map((z) => `<div class="prize"><div class="pname">${esc(z.name)}</div>${z.winner
           ? `<div class="pwin"><span class="tno">#${z.winner.number}</span> ${esc(z.winner.name)}</div>`
@@ -282,7 +283,7 @@ async function pageTournament(id, tab) {
     const body = { info: infoHtml, teams: teamsHtml, pools: poolsHtml, games: gamesHtml, playoffs: playoffsHtml, raffle: raffleHtml }[tab]();
     app.innerHTML = shell(`
       <div class="hero">${/^dig\s+pink\b/i.test(data.name) ? '' : RIBBON}<h1>${titleHtml(data.name)}</h1>${i.date ? `<div class="hdate">${esc(longDate(i.date))}</div>` : ''}${i.location ? `<div class="hloc">${esc(i.location)}</div>` : ''}</div>
-      <nav class="ttabs" aria-label="Tournament sections">${TABS.filter(([k]) => k !== 'raffle' || data.hasRaffle || tab === 'raffle').map(([k, label]) => `<a class="ttab ${k === tab ? 'on' : ''}" href="${base}/${k}" data-link>${label}</a>`).join('')}</nav>
+      <nav class="ttabs" aria-label="Tournament sections">${TABS.map(([k, label]) => `<a class="ttab ${k === tab ? 'on' : ''}" href="${base}/${k}" data-link>${label}</a>`).join('')}</nav>
       <div class="tbody tab-${tab}">${body}</div>`, '<a href="/" data-link>All tournaments</a>');
     if (tab === 'playoffs') { applyZoom(); if (jump) { scrollToRound(false); jump = false; } else { const sc = $('.bscroll'); if (sc) sc.scrollLeft = keep; } }
   }
@@ -631,6 +632,12 @@ function pageAdminTournament(id) {
           <button class="btn small" data-a="rename">Rename tournament</button>
           <button class="btn small" data-a="reset">Reset all scores</button>
           <button class="btn small danger" data-a="deltourn">Delete tournament</button>
+        </div>
+
+        <h2>Raffle</h2>
+        <div class="card">
+          <p style="margin:0 0 12px">Give players raffle tickets (+ / −), add prizes, and draw the winners.</p>
+          <a class="btn primary" href="/admin/t/${esc(t.id)}/raffle" data-link>Set up the raffle</a>
         </div>
 
         <h2>Pools</h2>
