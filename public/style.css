@@ -476,3 +476,10 @@ label.check input { width: 22px; height: 22px; accent-color: var(--accent); }
 .rrow.admin .rtools { grid-area: tools; }
 .rrow.admin .qty { grid-area: qty; justify-self: end; }
 .rrow.admin .tkts { grid-area: tkts; order: 0; }
+
+/* ---------- live stream button ---------- */
+a.live { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 4px 0 14px; padding: 14px 16px; min-height: 52px; border-radius: 14px; background: var(--accent); color: var(--accent-ink); font-weight: 800; font-size: 17px; text-decoration: none; box-shadow: 0 2px 8px rgba(176, 20, 92, .25); }
+a.live:active { transform: translateY(1px); }
+a.live .dot { width: 12px; height: 12px; border-radius: 50%; background: #fff; animation: livepulse 1.4s ease-in-out infinite; }
+@keyframes livepulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
+@media (prefers-reduced-motion: reduce) { a.live .dot { animation: none; } }

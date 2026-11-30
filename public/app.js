@@ -283,6 +283,7 @@ async function pageTournament(id, tab) {
     const body = { info: infoHtml, teams: teamsHtml, pools: poolsHtml, games: gamesHtml, playoffs: playoffsHtml, raffle: raffleHtml }[tab]();
     app.innerHTML = shell(`
       <div class="hero">${/^dig\s+pink\b/i.test(data.name) ? '' : RIBBON}<h1>${titleHtml(data.name)}</h1>${i.date ? `<div class="hdate">${esc(longDate(i.date))}</div>` : ''}${i.location ? `<div class="hloc">${esc(i.location)}</div>` : ''}</div>
+      ${i.streamUrl ? `<a class="live" href="${esc(i.streamUrl)}" target="_blank" rel="noopener noreferrer"><span class="dot"></span>Watch live on YouTube</a>` : ''}
       <nav class="ttabs" aria-label="Tournament sections">${TABS.map(([k, label]) => `<a class="ttab ${k === tab ? 'on' : ''}" href="${base}/${k}" data-link>${label}</a>`).join('')}</nav>
       <div class="tbody tab-${tab}">${body}</div>`, '<a href="/" data-link>All tournaments</a>');
     if (tab === 'playoffs') { applyZoom(); if (jump) { scrollToRound(false); jump = false; } else { const sc = $('.bscroll'); if (sc) sc.scrollLeft = keep; } }
@@ -659,6 +660,7 @@ function pageAdminTournament(id) {
             <div><label for="dmin">Minutes per game</label><input type="number" id="dmin" min="5" max="240" value="${t.settings.gameMinutes}"></div>
           </div>
           <div class="field"><label for="dloc">Location</label><input type="text" id="dloc" maxlength="120" value="${esc(t.settings.location)}" placeholder="Beach, park or gym"></div>
+          <div class="field"><label for="dstream">Live stream link (YouTube)</label><input type="url" id="dstream" maxlength="300" value="${esc(t.settings.streamUrl)}" placeholder="https://youtube.com/live/…  (leave empty for none)" inputmode="url" autocapitalize="off" autocorrect="off"></div>
           <div class="field"><label for="dnotes">Director notes (shown on the Information tab)</label><textarea id="dnotes" rows="5" maxlength="4000" placeholder="Check-in time, parking, food, rules…">${esc(t.settings.notes)}</textarea></div>
           <div class="hint" style="margin-bottom:14px">Game times on the Games and Playoffs tabs are estimates: first game time plus minutes per game, in play order. Playoffs start after the longest pool finishes.</div>
           <button class="btn primary" type="submit">Save details</button>
@@ -799,7 +801,7 @@ function pageAdminTournament(id) {
         const ta = f.querySelector('textarea');
         if (ta.value.trim()) act('/pools/' + f.dataset.pid + '/teams', 'POST', { names: ta.value.split('\n') });
       }
-      if (f.id === 'details') act('', 'PATCH', { date: $('#ddate').value, startTime: $('#dstart').value || '09:00', gameMinutes: $('#dmin').value, location: $('#dloc').value, notes: $('#dnotes').value });
+      if (f.id === 'details') act('', 'PATCH', { date: $('#ddate').value, startTime: $('#dstart').value || '09:00', gameMinutes: $('#dmin').value, location: $('#dloc').value, streamUrl: $('#dstream').value, notes: $('#dnotes').value });
       if (f.id === 'rules') act('', 'PATCH', {
         target: $('#rt').value, cap: $('#rcap').value, winByTwo: $('#rwb2').checked,
         bTarget: $('#bt').value, bCap: $('#bcap').value, bWinByTwo: $('#bwb2').checked, sCap: $('#scap').value, g1Target: $('#g1t').value, g1Cap: $('#g1c').value,

@@ -479,10 +479,24 @@ function drawPrize(r, prize) {
   return true;
 }
 
+// A YouTube link for the live stream ("" clears it). Only https links on YouTube's own domains are accepted.
+function parseStreamUrl(v) {
+  const raw = String(v || '').trim();
+  if (!raw) return '';
+  let u;
+  try { u = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : 'https://' + raw); } catch { throw new HttpError(400, 'That live stream link is not a valid web address.'); }
+  const host = u.hostname.toLowerCase().replace(/^(www|m)\./, '');
+  if (u.protocol !== 'https:' || !['youtube.com', 'youtu.be'].includes(host)) throw new HttpError(400, 'Use a YouTube link (youtube.com or youtu.be).');
+  if (u.username || u.password) throw new HttpError(400, 'That link should not contain a login.');
+  const out = u.toString();
+  if (out.length > 300) throw new HttpError(400, 'That link is too long.');
+  return out;
+}
+
 function publicView(t) {
   return {
     id: t.id, name: t.name, hasPin: !!t.refPin, bracketReady: !!t.bracket, hasRaffle: !!(t.raffle && (t.raffle.players.length || t.raffle.prizes.length)),
-    info: { date: t.date || '', location: t.location || '', notes: t.notes || '', startTime: t.startTime || DEFAULT_START, gameMinutes: gameMin(t) },
+    info: { date: t.date || '', location: t.location || '', notes: t.notes || '', streamUrl: t.streamUrl || '', startTime: t.startTime || DEFAULT_START, gameMinutes: gameMin(t) },
     rules: { poolText: rulesText(poolRules(t)), bracketText: rulesText(bracketRules(t)), silverText: rulesText(silverRules(t)), goldFirstText: g1Target(t) > 0 ? rulesText(goldFirstRules(t)) : '' },
     progress: { played: t.matches.filter((m) => m.final).length, total: t.matches.length }, goldCount: t.goldCount,
     teams: allTeams(t),
@@ -502,7 +516,7 @@ function adminView(t) {
   v.settings = {
     target: t.target, winByTwo: !!t.winByTwo, cap: t.cap || 0,
     bTarget: t.bTarget, bWinByTwo: !!t.bWinByTwo, bCap: t.bCap || 0, goldCount: t.goldCount, g1Target: g1Target(t), g1Cap: g1Cap(t), sCap: sCapOf(t),
-    date: t.date || '', location: t.location || '', notes: t.notes || '', startTime: t.startTime || DEFAULT_START, gameMinutes: gameMin(t),
+    date: t.date || '', location: t.location || '', notes: t.notes || '', streamUrl: t.streamUrl || '', startTime: t.startTime || DEFAULT_START, gameMinutes: gameMin(t),
   };
   v.bracket = bracketView(t);
   v.bracketManual = !!(t.bracket && t.bracket.manual);
@@ -828,6 +842,7 @@ async function api(req, res, pathname) {
           if (body.date !== undefined) t.date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date)) ? String(body.date) : '';
           if (body.location !== undefined) t.location = String(body.location).trim().slice(0, 120);
           if (body.notes !== undefined) t.notes = String(body.notes).slice(0, 4000);
+          if (body.streamUrl !== undefined) t.streamUrl = parseStreamUrl(body.streamUrl);
           if (body.startTime !== undefined) {
             if (!/^\d{1,2}:\d{2}$/.test(String(body.startTime))) throw new HttpError(400, 'Start time should look like 09:00.');
             t.startTime = String(body.startTime).padStart(5, '0');
