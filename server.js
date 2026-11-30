@@ -43,7 +43,7 @@ const MAX_POOL = 8;       // hard limit the server will accept
 const DEFAULT_TARGET = 21;
 const DEFAULT_CAP = 21;       // pool play: one game to 21, hard cap 21, no win-by-2
 const DEFAULT_GOLD = 3;       // top N of each pool go to Gold; everyone else goes to Silver
-const APP_VERSION = '6'; // the page checks this so a stale server is reported clearly
+const APP_VERSION = '7'; // the page checks this so a stale server is reported clearly
 
 // ---------- storage (SQLite, see store.js) ----------
 let store;
@@ -493,10 +493,25 @@ function parseStreamUrl(v) {
   return out;
 }
 
+// Several labelled live streams ("Label | link", one per line, up to 8). Older tournaments with a single streamUrl still show it.
+function streamsOf(t) {
+  if (Array.isArray(t.streams)) return t.streams;
+  return t.streamUrl ? [{ label: 'Watch live', url: t.streamUrl }] : [];
+}
+function parseStreams(v) {
+  const lines = String(v || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (lines.length > 8) throw new HttpError(400, 'Up to 8 live streams, one per line.');
+  return lines.map(line => {
+    const i = line.indexOf('|');
+    const label = (i >= 0 ? line.slice(0, i) : '').trim().slice(0, 40) || 'Watch live';
+    return { label, url: parseStreamUrl(i >= 0 ? line.slice(i + 1) : line) };
+  }).filter(x => x.url);
+}
+
 function publicView(t) {
   return {
     id: t.id, name: t.name, hasPin: !!t.refPin, bracketReady: !!t.bracket, hasRaffle: !!(t.raffle && (t.raffle.players.length || t.raffle.prizes.length)),
-    info: { date: t.date || '', location: t.location || '', notes: t.notes || '', streamUrl: t.streamUrl || '', startTime: t.startTime || DEFAULT_START, gameMinutes: gameMin(t) },
+    info: { date: t.date || '', location: t.location || '', notes: t.notes || '', streams: streamsOf(t), startTime: t.startTime || DEFAULT_START, gameMinutes: gameMin(t) },
     rules: { poolText: rulesText(poolRules(t)), bracketText: rulesText(bracketRules(t)), silverText: rulesText(silverRules(t)), goldFirstText: g1Target(t) > 0 ? rulesText(goldFirstRules(t)) : '' },
     progress: { played: t.matches.filter((m) => m.final).length, total: t.matches.length }, goldCount: t.goldCount,
     teams: allTeams(t),
@@ -516,7 +531,7 @@ function adminView(t) {
   v.settings = {
     target: t.target, winByTwo: !!t.winByTwo, cap: t.cap || 0,
     bTarget: t.bTarget, bWinByTwo: !!t.bWinByTwo, bCap: t.bCap || 0, goldCount: t.goldCount, g1Target: g1Target(t), g1Cap: g1Cap(t), sCap: sCapOf(t),
-    date: t.date || '', location: t.location || '', notes: t.notes || '', streamUrl: t.streamUrl || '', startTime: t.startTime || DEFAULT_START, gameMinutes: gameMin(t),
+    date: t.date || '', location: t.location || '', notes: t.notes || '', streams: streamsOf(t), startTime: t.startTime || DEFAULT_START, gameMinutes: gameMin(t),
   };
   v.bracket = bracketView(t);
   v.bracketManual = !!(t.bracket && t.bracket.manual);
@@ -842,7 +857,7 @@ async function api(req, res, pathname) {
           if (body.date !== undefined) t.date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date)) ? String(body.date) : '';
           if (body.location !== undefined) t.location = String(body.location).trim().slice(0, 120);
           if (body.notes !== undefined) t.notes = String(body.notes).slice(0, 4000);
-          if (body.streamUrl !== undefined) t.streamUrl = parseStreamUrl(body.streamUrl);
+          if (body.streams !== undefined) { t.streams = parseStreams(body.streams); t.streamUrl = ''; }
           if (body.startTime !== undefined) {
             if (!/^\d{1,2}:\d{2}$/.test(String(body.startTime))) throw new HttpError(400, 'Start time should look like 09:00.');
             t.startTime = String(body.startTime).padStart(5, '0');
