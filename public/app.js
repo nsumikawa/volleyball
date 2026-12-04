@@ -28,7 +28,7 @@ async function api(path, opts = {}) {
   const pw = sessionStorage.getItem('adminpw');
   if (pw) headers['x-admin-password'] = pw;
   const r = await fetch(path, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
-  if (r.headers.get('x-app-version') !== '7') {
+  if (r.headers.get('x-app-version') !== '8') {
     const e = new Error('The server is still running an older version. Stop it (Ctrl+C in Terminal), then run  node server.js  again and refresh.');
     e.status = 0; throw e;
   }
@@ -349,10 +349,13 @@ async function pageGame(mid) {
   let pin = localStorage.getItem(pinKey()) || '';
   let canScore = !d.needsPin || isAdminSession; // with a PIN set, scoring unlocks after the PIN is checked
   let inflight = 0;
+  const SWITCH_EVERY = 7; // teams change sides after every 7 total points
+  let switchDismissed = -1; // total at which the banner was tapped away
 
   document.body.classList.add('game');
   app.innerHTML = shell(`
     <div class="gm">
+      <div class="gm-switch" id="switch" role="status" aria-live="assertive" hidden></div>
       <div class="gm-meta" id="meta"></div>
       <div class="gm-rules" id="grules"></div>
       <div class="gm-ref" id="gref"></div>
@@ -391,6 +394,14 @@ async function pageGame(mid) {
       ? `<span class="final-badge">Final</span> ${esc(winner.name)} wins ${Math.max(d.sa, d.sb)}–${Math.min(d.sa, d.sb)}`
       : d.waiting ? 'Waiting for earlier games to finish'
       : (d.sa || d.sb) ? '<span class="dot"></span> Live' : 'Not started';
+    const total = d.sa + d.sb;
+    const sw = $('#switch');
+    const due = !d.final && !d.waiting && total > 0 && total % SWITCH_EVERY === 0 && switchDismissed !== total;
+    if (due && sw.hidden) {
+      sw.innerHTML = `<svg viewBox="0 0 48 24" width="52" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h38M34 1l8 7-8 7"/><path d="M44 18H6M14 11l-8 7 8 7" transform="translate(0 -1)"/></svg><span>Switch sides!<small>${total} points played · tap to dismiss</small></span>`;
+    }
+    sw.dataset.total = total;
+    sw.hidden = !due;
     $('#back').setAttribute('href', d.back);
     $('#back').textContent = d.backText;
     app.querySelectorAll('.ctl').forEach((b) => { b.hidden = !canScore || d.waiting; });
@@ -406,6 +417,8 @@ async function pageGame(mid) {
   await verifyPin();
   paint(d);
 
+  $('#switch').addEventListener('click', () => { switchDismissed = Number($('#switch').dataset.total); $('#switch').hidden = true; });
+
   app.addEventListener('click', async (e) => {
     const b = e.target.closest('button[data-score]');
     if (!b) return;
@@ -413,7 +426,9 @@ async function pageGame(mid) {
     if (navigator.vibrate) navigator.vibrate(12);
     inflight++;
     try {
+      const wasHidden = $('#switch').hidden;
       paint(await api(`/api/g/${encodeURIComponent(mid)}/score`, { method: 'POST', body: { side, delta: Number(delta), pin } }));
+      if (wasHidden && !$('#switch').hidden && navigator.vibrate) navigator.vibrate([200, 90, 200]);
     } catch (err) {
       toast(err.message);
       if (err.status === 401) { canScore = false; localStorage.removeItem(pinKey()); pin = ''; paint(d); }

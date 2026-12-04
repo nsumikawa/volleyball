@@ -43,7 +43,7 @@ const MAX_POOL = 8;       // hard limit the server will accept
 const DEFAULT_TARGET = 21;
 const DEFAULT_CAP = 21;       // pool play: one game to 21, hard cap 21, no win-by-2
 const DEFAULT_GOLD = 3;       // top N of each pool go to Gold; everyone else goes to Silver
-const APP_VERSION = '7'; // the page checks this so a stale server is reported clearly
+const APP_VERSION = '8'; // the page checks this so a stale server is reported clearly
 
 // ---------- storage (SQLite, see store.js) ----------
 let store;
